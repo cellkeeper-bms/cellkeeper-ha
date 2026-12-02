@@ -76,6 +76,23 @@ const oldText = JSON.stringify(old);
 check("older firmware: no balance charge card", !oldText.includes("balance_charge"));
 check("older firmware: no module ID event tiles", !oldText.includes("module_id"));
 
+// HV calibration: the note and the warning Run tile show only while the BMS says "off"; an
+// HMI without the entity gets neither.
+const overviewJson = JSON.stringify(config.views[0]);
+check(
+  "HV not calibrated: note and warning Run tile, both shown only while off",
+  overviewJson.includes("HV not calibrated on this board") &&
+    overviewJson.includes("HV is not calibrated on this board") &&
+    (overviewJson.match(/"state":"off"/g) || []).length === 2 &&
+    overviewJson.includes('"state_not":"off"') &&
+    overviewJson.includes('"name":"Calibrate HV"')
+);
+const noHv = JSON.stringify((await generateDashboard({ prefix }, fakeHass(["hv_calibrated"]))).views[0]);
+check(
+  "older HMI: no HV note, one Run tile",
+  !noHv.includes("hv_calibrated") && (noHv.match(/"entity":"button\.\w+_run"/g) || []).length === 1
+);
+
 const custom = await generateDashboard(
   { prefix, overview: "classic", hide_views: ["note", "cell_history"], gauges: { pack_voltage: { min: 40, max: 58 } } },
   hass
