@@ -81,9 +81,10 @@ export function classicOverviewView(ctx, options) {
               { entity: ctx.id("button", "stop"), name: "Stop BMS", icon: "mdi:stop" },
               {
                 entity: ctx.id("button", "calibrate"),
-                name: "Offline Calibration (Inverter Disconnected, Contactors Open)",
+                name: "Calibrate HV + Current (BMS Stopped, Inverter Not Drawing)",
                 icon: "mdi:wrench",
               },
+              { entity: ctx.id("binary_sensor", "hv_calibrated"), name: "HV Calibrated" },
             ],
           }),
         ],
@@ -92,8 +93,8 @@ export function classicOverviewView(ctx, options) {
   };
 }
 
-// Button tile that asks before pressing.
-function pressTile(ctx, key, name, icon, color, confirm) {
+// Button tile that asks before pressing; `visibility` shows it only under those conditions.
+function pressTile(ctx, key, name, icon, color, confirm, visibility) {
   const entity = ctx.id("button", key);
   const press = {
     action: "perform-action",
@@ -111,7 +112,57 @@ function pressTile(ctx, key, name, icon, color, confirm) {
     vertical: false,
     tap_action: press,
     icon_tap_action: press,
+    ...(visibility && { visibility }),
   });
+}
+
+const CALIBRATE_CONFIRM =
+  "Calibrate HV and current? The BMS closes the contactors and calibrates every HV voltage against the sum of the " +
+  "cells, and the current sensor's zero. Only with the BMS stopped and the inverter not drawing or charging. Do it " +
+  "once when the pack is first installed: the BMS saves the values.";
+
+// The BMS has a saved calibration for every HV voltage channel (the long offline calibration,
+// the Calibrate button). Until then the pack, output and contactor voltages use defaults. An
+// HMI or BMS firmware without it has no entity, and the dashboard shows neither the note nor
+// the second Run tile.
+function hvCalibration(ctx) {
+  const entity = ctx.id("binary_sensor", "hv_calibrated");
+  if (!ctx.has(entity)) return null;
+  return {
+    off: [{ condition: "state", entity, state: "off" }],
+    notOff: [{ condition: "state", entity, state_not: "off" }],
+  };
+}
+
+function hvNote(hv) {
+  return (
+    hv && {
+      type: "markdown",
+      content:
+        "**HV not calibrated on this board.** The pack, output and contactor voltages still use default values " +
+        "and can be a few percent off. Press **Calibrate HV** once when first installing (BMS stopped, inverter " +
+        "not drawing); the BMS saves the values.",
+      visibility: hv.off,
+    }
+  );
+}
+
+function runTiles(ctx, hv) {
+  const plain = "Start the BMS? It will close the contactors.";
+  if (!hv) return [pressTile(ctx, "run", "Run", "mdi:play", "green", plain)];
+  return [
+    pressTile(ctx, "run", "Run", "mdi:play", "green", plain, hv.notOff),
+    pressTile(
+      ctx,
+      "run",
+      "Run",
+      "mdi:play",
+      "green",
+      "HV is not calibrated on this board: the voltages use default values. Press Calibrate HV once first. " +
+        "Start the BMS anyway? It will close the contactors.",
+      hv.off
+    ),
+  ];
 }
 
 // Home Assistant's own "mobile" breakpoint, as in the card visibility editor.
@@ -132,6 +183,7 @@ function statCard(ctx, kind, sensor, navigate) {
 export function overviewView(ctx, options) {
   if (options.overview === "classic") return classicOverviewView(ctx, options);
   const hasCells = ctx.cellIds("cell_voltage").length > 0;
+  const hv = hvCalibration(ctx);
   return {
     title: "Overview",
     type: "sections",
@@ -152,22 +204,16 @@ export function overviewView(ctx, options) {
           // screens show it in the right-hand column.
           onScreen(statCard(ctx, "energy", "energy_daily_charge"), MOBILE),
           hasCells ? { type: "custom:cellkeeper-cells-card", prefix: ctx.prefix } : null,
+          hvNote(hv),
           gridCard({
             type: "grid",
             columns: 3,
             square: false,
             grid_options: { columns: "full" },
             cards: [
-              pressTile(ctx, "run", "Run", "mdi:play", "green", "Start the BMS? It will close the contactors."),
+              ...runTiles(ctx, hv),
               pressTile(ctx, "stop", "Stop", "mdi:stop", "red", "Stop the BMS? It will open the contactors."),
-              pressTile(
-                ctx,
-                "calibrate",
-                "Calibrate",
-                "mdi:wrench",
-                "amber",
-                "Run the offline calibration? Only with the inverter disconnected and the contactors open."
-              ),
+              pressTile(ctx, "calibrate", "Calibrate HV", "mdi:wrench", "amber", CALIBRATE_CONFIRM),
             ],
           }),
         ],
